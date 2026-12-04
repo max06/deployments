@@ -20,7 +20,7 @@
 # /health, /ping and the dashboard needs `Authorization: Bearer <key>`
 # (`radiance_api_key` in the deployment's values.sops.yaml).
 {{- $domain := .Values.primary_domain }}
-{{- $image := "stilldeadcode/radiance:2.1.0" }}
+{{- $image := "stilldeadcode/radiance:2.5.0" }}
 
 {{- /* Model entries: the Radiance `models:` settings plus where the file
        comes from. `file` lands in /models; `sha256` is the LFS oid from
@@ -37,11 +37,25 @@
        - KV cache stays bf16 (the default): int8 is documented per model
          family, and this one's latent attention isn't listed.
 
-       qwen3.8-27b: the dense model for chat and heavier work. Loads only
-       when a request names it, and then pushes idle models off the card.
-       Aliased `default`: with more than one model, a request without a
-       `model` field goes to the one named or aliased so, as it did when
-       this was the only model. */}}
+       qwen4-35b-a3b: the model for chat and heavier work (replaced
+       qwen3.8-27b). A MoE with 35B weights and 3B active per token, in
+       rkcth's one-card build: IQR-V4 4-bit routed experts, rotated int8
+       trunk, bundled DFlash2 drafter. Needs Radiance 2.5.0 or later. Loads
+       only when a request names it, and then pushes idle models off the
+       card. Aliased `default`: with more than one model, a request without
+       a `model` field goes to the one named or aliased so.
+       - ~21.3 GiB of weights on the card, which leaves only a little of
+         the ~23 GiB Radiance gets next to the desktop for KV. Hence
+         max-model-len 64k, int8 KV, and the vision tower in host RAM
+         (read over the link once per image).
+       - The 19 GiB PLE n-gram table stays in host RAM: Radiance pins a
+         copy when the container's memory limit has room for it (see
+         `resources`), otherwise it reads the rows from the file on disk.
+       - checkpoint-slots 0: the auto count pins GiBs of host memory for
+         linear-attention snapshots (the build's and Radiance's own advice
+         for this model); a follow-up turn then prefills again, at ~9k
+         tokens/s.
+       - num-speculative-tokens 3: the build's recommended DFlash2 depth. */}}
 {{- $models := dict
   "ling-3.0-tiny" (dict
     "file" "ling-3.0-tiny-iq8r.rad"
@@ -52,16 +66,19 @@
       "max-num-seqs" 4
       "max-model-len" 32768
       "chat-template-kwargs" (dict "enable_thinking" false)))
-  "qwen3.8-27b" (dict
-    "file" "qwen3.8-27b-iq4r-l-v4.rad"
-    "url" "https://huggingface.co/StillDeadcode/qwen3.8-27b-iqr-v4/resolve/main/qwen3.8-27b-iq4r-l-v4.rad"
-    "sha256" "d57d1428218e20a4cd578c3e286f30a2e566e589c832bf5004f49e164cb48ae4"
+  "qwen4-35b-a3b" (dict
+    "file" "qwen4-35b-a3b-iq4r-v4-df2.rad"
+    "url" "https://huggingface.co/rkcth/Qwen4-35B-A3B-Radiance-IQ4R-v4/resolve/06609aefa644dce1b3dfeb87b3e08f3f7c23bf4b/qwen4-35b-a3b-iq4r-v4-df2.rad"
+    "sha256" "49b3919df45b9525937a4838c6253b42c50dadf93915e6b0a4bc8c069a23ec25"
     "settings" (dict
       "aliases" (list "default")
       "tp" 1
       "max-num-seqs" 4
-      "max-model-len" 131072
-      "kv-cache-dtype" "i8"))
+      "max-model-len" 65536
+      "kv-cache-dtype" "i8"
+      "num-speculative-tokens" 3
+      "checkpoint-slots" 0
+      "vision-tower-placement" "ram"))
 }}
 
 {{- define "radiance.config" }}
@@ -231,13 +248,18 @@ resources:
                   path: /health
                   port: http
                 periodSeconds: 10
+              # The limit makes room for qwen4-35b-a3b's pinned host memory:
+              # its 19 GiB n-gram table, the token embedding and the vision
+              # tower, plus memory.host-mib for a parked model and the
+              # process itself (~4 GiB). Radiance sizes its pins from the
+              # cgroup, so a smaller limit only moves the table to disk.
               resources:
                 requests:
                   cpu: "1"
                   memory: 8Gi
                 limits:
                   amd.com/gpu: 1
-                  memory: 24Gi
+                  memory: 40Gi
               volumeMounts:
                 - name: models
                   mountPath: /models
