@@ -20,7 +20,7 @@
 # /health, /ping and the dashboard needs `Authorization: Bearer <key>`
 # (`radiance_api_key` in the deployment's values.sops.yaml).
 {{- $domain := .Values.primary_domain }}
-{{- $image := "stilldeadcode/radiance:2.5.0" }}
+{{- $image := "stilldeadcode/radiance:2.6.0" }}
 
 {{- /* Model entries: the Radiance `models:` settings plus where the file
        comes from. `file` lands in /models; `sha256` is the LFS oid from
@@ -37,25 +37,37 @@
        - KV cache stays bf16 (the default): int8 is documented per model
          family, and this one's latent attention isn't listed.
 
-       qwen4-35b-a3b: the model for chat and heavier work (replaced
-       qwen3.8-27b). A MoE with 35B weights and 3B active per token, in
-       rkcth's one-card build: IQR-V4 4-bit routed experts, rotated int8
-       trunk, bundled DFlash2 drafter. Needs Radiance 2.5.0 or later. Loads
-       only when a request names it, and then pushes idle models off the
-       card. Aliased `default`: with more than one model, a request without
-       a `model` field goes to the one named or aliased so.
-       - ~21.3 GiB of weights on the card, which leaves only a little of
-         the ~23 GiB Radiance gets next to the desktop for KV. Hence
-         max-model-len 64k, int8 KV, and the vision tower in host RAM
-         (read over the link once per image).
-       - The 19 GiB PLE n-gram table stays in host RAM: Radiance pins a
-         copy when the container's memory limit has room for it (see
-         `resources`), otherwise it reads the rows from the file on disk.
-       - checkpoint-slots 0: the auto count pins GiBs of host memory for
-         linear-attention snapshots (the build's and Radiance's own advice
-         for this model); a follow-up turn then prefills again, at ~9k
-         tokens/s.
-       - num-speculative-tokens 3: the build's recommended DFlash2 depth. */}}
+       qwen4-35b-a3b: the model for chat and agent work (DSH). A MoE with
+       35B weights and 3B active per token, in rkcth's one-card build:
+       IQR-V4 4-bit routed experts, rotated int8 trunk, bundled DFlash2
+       drafter. Needs Radiance 2.5.0 or later. Loads only when a request
+       names it, and then pushes idle models off the card. Aliased
+       `default`: with more than one model, a request without a `model`
+       field goes to the one named or aliased so.
+       - 18.4 GiB of weights on the card (all experts) out of the ~20.4 GiB
+         Radiance gets next to the desktop. The vision tower, the token
+         embedding and the 19 GiB PLE n-gram table sit in pinned host RAM
+         (see `resources`).
+       - 512k context (trained for 1M, so no rope scaling). A resident int8
+         cache would need ~5.7 GiB for one such session. The model's
+         attention is indexer-selected (QSA: a decode step reads ~2k tokens
+         of the history), so Radiance streams it instead (docs/KV-STREAMING.md):
+         kv-host-tokens of KV live in a pinned host mirror (~10 KiB a token,
+         ~5.7 GiB), the card keeps a kv-resident ring of 32k tokens plus
+         the indexer keys and one layer's prefill stage (~1.4 GiB in all).
+         Radiance puts the docs' decode cost at nothing at tp 1; prefill
+         copies each layer's history in from host RAM. kv-host-tokens is
+         shared by all sequences: one 512k session plus some room for a
+         second, shorter one.
+       - host-pool-mib: the KV pool grows by ~0.3 GiB, so a few cold
+         experts move to pinned host RAM (placement auto tiers them).
+       - checkpoint-slots 32: linear-attention snapshots (63 MiB each, in
+         pinned host RAM) that let a follow-up turn resume from its cached
+         prefix. With 0, every agent turn prefilled its whole history again
+         (`cache 0` in the request log, 5-7 s at 45k tokens, about a minute
+         at 500k). 32 is the 2.6.0 guide's default for this model.
+       - num-speculative-tokens 2: fastest decode on one R9700 per
+         docs/QWEN4-35B.md (215 tok/s at 2, 204 at 3). */}}
 {{- $models := dict
   "ling-3.0-tiny" (dict
     "file" "ling-3.0-tiny-iq8r.rad"
@@ -74,10 +86,13 @@
       "aliases" (list "default")
       "tp" 1
       "max-num-seqs" 4
-      "max-model-len" 65536
+      "max-model-len" 524288
       "kv-cache-dtype" "i8"
-      "num-speculative-tokens" 3
-      "checkpoint-slots" 0
+      "kv-resident" 32768
+      "kv-host-tokens" 589824
+      "host-pool-mib" 1024
+      "num-speculative-tokens" 2
+      "checkpoint-slots" 32
       "vision-tower-placement" "ram"))
 }}
 
@@ -248,11 +263,13 @@ resources:
                   path: /health
                   port: http
                 periodSeconds: 10
-              # The limit makes room for qwen4-35b-a3b's pinned host memory:
-              # its 19 GiB n-gram table, the token embedding and the vision
-              # tower, plus memory.host-mib for a parked model and the
-              # process itself (~4 GiB). Radiance sizes its pins from the
-              # cgroup, so a smaller limit only moves the table to disk.
+              # The limit makes room for qwen4-35b-a3b's pinned host memory,
+              # ~31 GiB in all: its 19 GiB n-gram table, the token embedding
+              # and the vision tower (~1.8 GiB), the streamed KV mirror
+              # (~5.7 GiB), 32 checkpoint slots (~2 GiB), 1 GiB of expert
+              # host pool, and the process itself. Radiance sizes its pins
+              # from the cgroup, so a smaller limit first moves the n-gram
+              # table to disk.
               resources:
                 requests:
                   cpu: "1"
