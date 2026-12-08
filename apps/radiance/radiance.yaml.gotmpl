@@ -3,7 +3,8 @@
 # One process owns the GPU (amd.com/gpu: 1) and serves every model in
 # `radianceModels` behind one port; a request's `model` field picks the
 # entry, and Radiance brings that model onto the card (the least recently
-# used one gives way when the card is full).
+# used one gives way when the card is full). After 2h without requests a
+# model unloads on its own (`defaults:` in the config below).
 #
 # Models live on a local-path volume on srv-gpu01 (monster's
 # /var/lib/srv-gpu01-volumes, survives rebuilding the node). The init
@@ -118,6 +119,14 @@ memory:
   host-mib: 8192
 scheduler:
   load-timeout: 600s
+# Every model leaves after 2h without requests and gives back its VRAM and
+# pinned host RAM to monster's desktop (Qwen4 holds ~33 GiB of RAM that
+# can't swap). The next request loads it again (~2.5 min for Qwen4).
+# park: unload, because the default may park a model in pinned host RAM
+# instead (ling would fit in host-mib), which frees nothing for the desktop.
+defaults:
+  ttl: 2h
+  park: unload
 models:
 {{- range $name, $model := .models }}
   {{ $name }}:
