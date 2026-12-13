@@ -13,6 +13,29 @@ apps:
         passHostHeader: false
         serversTransport: traefik-insecure@kubernetescrd
 
+  # Obsidian vault "Artificial brain" on monster: the Local REST API plugin's
+  # MCP endpoint, used by the account-wide claude.ai connector. Public on
+  # purpose, but only Anthropic's outbound ranges get through (traefik's
+  # `anthropic` middleware). Every Anthropic customer shares those ranges, so
+  # the plugin's API key (sent by the connector as a bearer token) is the
+  # actual access control. The plugin's certificate is self-signed and only
+  # valid for localhost, hence the insecure transport for this LAN hop.
+  - template: external-service
+    name: obsidian
+    namespace: external-services
+    nameStyle: suffix
+    values:
+      - targetHost: monster.srv.hive.internal
+        targetPort: 27124
+        entrypoint: websecure
+        host: "obsidian.{{ .Values.primary_domain }}"
+        scheme: https
+        passHostHeader: false
+        serversTransport: traefik-insecure@kubernetescrd
+        middlewares:
+          - name: anthropic
+            namespace: traefik
+
 settings:
   branch: main
   autoSync: false

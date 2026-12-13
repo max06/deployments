@@ -25,6 +25,10 @@ resources:
       routes:
         - match: Host(`{{ .Values | get "host" }}`)
           kind: Rule
+          {{- with .Values | getOrNil "middlewares" }}
+          middlewares:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           services:
             - name: '{{ .Values.atlas.instance.name }}'
               port: {{ .Values | get "targetPort" }}
