@@ -72,7 +72,20 @@
          load with "unsupported"), and 3 is its own operating point.
          docs/QWEN4-35B.md's "2 is fastest" was measured with the native
          MTP head of davetha's IQ4R-V4 build, which this container doesn't
-         use. */}}
+         use.
+
+       inkling-2-mini: candidate for the voice assistant's gate (is an
+       utterance meant for the assistant, is it complete). A MoE with 26B
+       weights and 128 routed experts in IQR-V4 4-bit, bundled DFlash2
+       drafter, vision tower in bf16. Needs Radiance 2.3.0 or later.
+       - 14.4 GiB on the card: it does not fit next to qwen4-35b-a3b, so
+         the two swap. Under test against ling-3.0-tiny, which is too
+         unreliable for this job.
+       - max-model-len 32k and max-num-seqs 2: a gate request is ~600
+         tokens, and a small worst case keeps the KV pool small for the
+         speech models that are to share the card later.
+       - num-speculative-tokens 7 with draft-window adaptive: the
+         container's own operating point (its model card). */}}
 {{- $models := dict
   "ling-3.0-tiny" (dict
     "file" "ling-3.0-tiny-iq8r.rad"
@@ -99,6 +112,17 @@
       "num-speculative-tokens" 3
       "checkpoint-slots" 32
       "vision-tower-placement" "ram"))
+  "inkling-2-mini" (dict
+    "file" "inkling-2-mini-iq4r-v4.rad"
+    "url" "https://huggingface.co/StillDeadcode/inkling-2-mini-iq4r-v4/resolve/e1eca628d2c9b855d82e0e402a0f1e2d1c54f49e/inkling-2-mini-iq4r-v4.rad"
+    "sha256" "1522e6d7e0432cd8308ba0478a969d678648d0245983d05e964caecb4b03dcc9"
+    "settings" (dict
+      "tp" 1
+      "max-num-seqs" 2
+      "max-model-len" 32768
+      "kv-cache-dtype" "i8"
+      "num-speculative-tokens" 7
+      "draft-window" "adaptive"))
 }}
 
 {{- define "radiance.config" }}
