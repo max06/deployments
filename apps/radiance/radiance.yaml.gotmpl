@@ -25,7 +25,8 @@
 
 {{- /* Model entries: the Radiance `models:` settings plus where the file
        comes from. `file` lands in /models; `sha256` is the LFS oid from
-       Hugging Face.
+       Hugging Face. A model with `repo` (a Hugging Face repo ID) instead
+       is fetched by Radiance itself into server.download-dir.
 
        ling-3.0-tiny: the light model for automation (Kestra's mail
        classifier). A MoE with 7.9B weights and 1.3B active per token:
@@ -89,7 +90,19 @@
        - The model always reasons: reasoning_effort (its template's switch)
          only shortens it. A request turns it off with "thinking_budget": 0
          (or "reasoning": {"max_tokens": 0}), enforced while sampling since
-         Radiance 2.8.0; 2.6.0 ignored the field. */}}
+         Radiance 2.8.0; 2.6.0 ignored the field.
+
+       qwen3-asr and ming3-tts: speech in and out for the voice assistant,
+       next to the gate (inkling-2-mini) on the card: ~3.8 + ~2.8 GiB.
+       - qwen3-asr: Qwen3-ASR 1.7B, 30 languages, /v1/audio/transcriptions
+         and the live /v1/realtime WebSocket. A plain Hugging Face
+         checkpoint: `repo` instead of `file`, Radiance fetches it itself
+         into server.download-dir (on the model volume).
+       - ming3-tts: Ming-3.0-TTS 0.5B, streaming. A request's
+         `instructions` describe the voice (voice design), no cloning.
+         Needs Radiance 2.11.0 or later.
+       - Both load on demand; the voice assistant pins them while it runs
+         (POST /admin/models/<name>/pin) and unpins them afterwards. */}}
 {{- $models := dict
   "ling-3.0-tiny" (dict
     "file" "ling-3.0-tiny-iq8r.rad"
@@ -127,6 +140,18 @@
       "kv-cache-dtype" "i8"
       "num-speculative-tokens" 7
       "draft-window" "adaptive"))
+  "qwen3-asr" (dict
+    "repo" "Qwen/Qwen3-ASR-1.7B-hf"
+    "settings" (dict
+      "tp" 1
+      "max-num-seqs" 2))
+  "ming3-tts" (dict
+    "file" "ming3-tts-bf16.rad"
+    "url" "https://huggingface.co/gostar77/ming-3.0-tts-0.5b-bf16-radiance/resolve/8855ac50d25ba3aee190d4d5872c8b469138383b/ming3-tts-bf16.rad"
+    "sha256" "eb797fd5bb38fbea81bbeea82d5c8b6ac1c6f759b678fb8545a7b867fd55e807"
+    "settings" (dict
+      "tp" 1
+      "max-num-seqs" 2))
 }}
 
 {{- define "radiance.config" }}
@@ -158,7 +183,7 @@ defaults:
 models:
 {{- range $name, $model := .models }}
   {{ $name }}:
-    model: /models/{{ $model.file }}
+    model: {{ if hasKey $model "repo" }}{{ $model.repo }}{{ else }}/models/{{ $model.file }}{{ end }}
     {{- toYaml $model.settings | nindent 4 }}
 {{- end }}
 {{- end }}
@@ -183,7 +208,9 @@ resources:
       # One line per model: <file> <sha256> <url>, read by the init container.
       models.txt: |
         {{- range $name, $model := $models }}
+        {{- if hasKey $model "file" }}
         {{ $model.file }} {{ $model.sha256 }} {{ $model.url }}
+        {{- end }}
         {{- end }}
 
   # Model files. Retain: deleting the claim keeps the files on monster.
