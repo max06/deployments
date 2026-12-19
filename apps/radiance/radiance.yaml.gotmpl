@@ -21,7 +21,7 @@
 # /health, /ping and the dashboard needs `Authorization: Bearer <key>`
 # (`radiance_api_key` in the deployment's values.sops.yaml).
 {{- $domain := .Values.primary_domain }}
-{{- $image := "stilldeadcode/radiance:2.6.0" }}
+{{- $image := "stilldeadcode/radiance:2.11.0" }}
 
 {{- /* Model entries: the Radiance `models:` settings plus where the file
        comes from. `file` lands in /models; `sha256` is the LFS oid from
@@ -85,7 +85,11 @@
          tokens, and a small worst case keeps the KV pool small for the
          speech models that are to share the card later.
        - num-speculative-tokens 7 with draft-window adaptive: the
-         container's own operating point (its model card). */}}
+         container's own operating point (its model card).
+       - The model always reasons: reasoning_effort (its template's switch)
+         only shortens it. A request turns it off with "thinking_budget": 0
+         (or "reasoning": {"max_tokens": 0}), enforced while sampling since
+         Radiance 2.8.0; 2.6.0 ignored the field. */}}
 {{- $models := dict
   "ling-3.0-tiny" (dict
     "file" "ling-3.0-tiny-iq8r.rad"
