@@ -2,8 +2,9 @@ id: classify_email
 namespace: homelab.mail
 description: |
   Sorts one mail into a fixed category with the local LLM on Radiance
-  (ling-3.0-tiny). No side effects: called by classify_inbox for every mail,
-  and exposed as an MCP tool to try the prompt against samples.
+  (input `model`, default ling-3.0-tiny). No side effects: called by
+  classify_inbox for every mail, and exposed as an MCP tool to try the
+  prompt against samples.
 
   - The body (HTML or plain text) is reduced to plain text and cut to
     `max_body_chars`, so a prompt stays small and fast.
@@ -23,6 +24,11 @@ description: |
   - Rules: classify_inbox may pass a fixed rule that matched the mail's
     headers. For a verified sender its category counts and the model
     isn't asked; otherwise the rule is ignored.
+
+  - Model trial: `model: inkling-2-mini` (the voice assistant's gate, which
+    stays on the card) instead of ling-3.0-tiny. `thinking_budget: 0` keeps
+    Inkling from reasoning (it would use up max_tokens and answer nothing);
+    models without reasoning ignore it.
 
   Secrets: RADIANCE_API_KEY (the API key of the Radiance deployment).
 
@@ -63,10 +69,15 @@ inputs:
     description: >-
       That rule's category. It replaces the model when the sender check
       says "yes".
+  - id: model
+    type: STRING
+    defaults: ling-3.0-tiny
+    description: >-
+      The Radiance model, for trials (e.g. inkling-2-mini). classify_inbox
+      doesn't set it, so it gets the default.
 
 variables:
   radiance_url: http://radiance.radiance:8000/v1/chat/completions
-  model: ling-3.0-tiny
   # A few KB of text tell the model enough; longer prompts only cost time.
   max_body_chars: 4000
   # The labels below AI/ in Fastmail carry exactly these names.
@@ -247,9 +258,10 @@ tasks:
           maxAttempts: 3
         body: |
           {{ {
-            "model": vars.model,
+            "model": inputs.model,
             "temperature": 0,
             "max_tokens": 200,
+            "thinking_budget": 0,
             "messages": [
               {"role": "system", "content": vars.system_prompt},
               {"role": "user", "content":
