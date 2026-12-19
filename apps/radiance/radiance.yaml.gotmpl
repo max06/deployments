@@ -11,10 +11,11 @@
 # container downloads every missing model file from Hugging Face once and
 # checks its sha256; later starts find the files and skip straight on.
 #
-# VRAM: the card is shared with monster's desktop and its whisper-server
-# (~6 GB in use). Radiance measures what's resident when it starts, keeps
-# `memory.gpu-headroom-mib` free on top for the desktop to grow, and sizes
-# its pools once from the rest (they never shrink).
+# VRAM: the card is shared with monster's desktop (~3-4 GB in use; speech
+# recognition runs here as qwen3-asr). Radiance measures what's resident
+# when it starts, keeps `memory.gpu-headroom-mib` free on top for the
+# desktop to grow, and sizes its pools once from the rest (they never
+# shrink).
 #
 # Access: in-cluster via Service radiance.radiance:8000, LAN via
 # llm.<domain> on traefik's webinternal entrypoint. Every request except
@@ -166,7 +167,7 @@ server:
   download-dir: /models/hf
 memory:
   # Kept free on top of what is already resident when Radiance starts
-  # (it measures monster's desktop + whisper-server, ~6 GB, and leaves that
+  # (it measures monster's desktop, ~3-4 GB, and leaves that
   # alone): room for the desktop to grow while Radiance holds the rest.
   # Not gpu-memory-mib: that one replaces the card's capacity and the
   # resident usage is subtracted from it again, i.e. counted twice.
